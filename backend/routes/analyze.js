@@ -4,10 +4,8 @@ const multer = require("multer");
 const axios = require("axios");
 const cheerio = require("cheerio");
 const pdf = require("pdf-parse");
-const Anthropic = require("@anthropic-ai/sdk");
 
 const upload = multer({ storage: multer.memoryStorage() });
-const client = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY });
 
 const DPDP_PROMPT = `You are a DPDP Act 2023 (India's Digital Personal Data Protection Act) compliance expert.
 
@@ -59,47 +57,54 @@ async function extractTextFromPDF(buffer) {
   return data.text.slice(0, 12000);
 }
 
-async function analyzeWithClaude(policyText) {
-  const message = await client.messages.create({
-    model: "claude-opus-4-6",
-    max_tokens: 2000,
-    messages: [
-      {
-        role: "user",
-        content: `${DPDP_PROMPT}\n\nPRIVACY POLICY TEXT:\n${policyText}`,
+async function analyzeWithGroq(policyText) {
+  const response = await axios.post(
+    "https://api.groq.com/openai/v1/chat/completions",
+    {
+      model: "llama-3.1-8b-instant",
+      max_tokens: 2000,
+      messages: [
+        {
+          role: "user",
+          content: `${DPDP_PROMPT}\n\nPRIVACY POLICY TEXT:\n${policyText}`,
+        },
+      ],
+    },
+    {
+      headers: {
+        Authorization: `Bearer ${process.env.GROQ_API_KEY}`,
+        "Content-Type": "application/json",
       },
-    ],
-  });
+    }
+  );
 
-  const raw = message.content[0].text.trim();
+  const raw = response.data.choices[0].message.content.trim();
   try {
     return JSON.parse(raw);
   } catch {
     const match = raw.match(/\{[\s\S]*\}/);
     if (match) return JSON.parse(match[0]);
-    throw new Error("Claude returned invalid JSON");
+    throw new Error("Groq returned invalid JSON");
   }
 }
 
-// Route 1: analyze from URL
 router.post("/analyze-url", async (req, res) => {
   try {
     const { url } = req.body;
     if (!url) return res.status(400).json({ error: "URL is required" });
     const text = await extractTextFromURL(url);
-    const result = await analyzeWithClaude(text);
+    const result = await analyzeWithGroq(text);
     res.json({ success: true, result });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
 });
 
-// Route 2: analyze from PDF upload
 router.post("/analyze-pdf", upload.single("file"), async (req, res) => {
   try {
     if (!req.file) return res.status(400).json({ error: "PDF file is required" });
     const text = await extractTextFromPDF(req.file.buffer);
-    const result = await analyzeWithClaude(text);
+    const result = await analyzeWithGroq(text);
     res.json({ success: true, result });
   } catch (err) {
     res.status(500).json({ error: err.message });
