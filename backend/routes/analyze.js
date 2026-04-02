@@ -7,36 +7,24 @@ const pdf = require("pdf-parse");
 
 const upload = multer({ storage: multer.memoryStorage() });
 
-const DPDP_PROMPT = `You are a DPDP Act 2023 (India's Digital Personal Data Protection Act) compliance expert.
+function getPrompt(jurisdiction) {
+  const laws = {
+    DPDP: "DPDP Act 2023 (India). Cite real sections like Section 7(b). Fine in INR.",
+    GDPR: "GDPR (Europe). Cite real articles like Article 13(1)(c). Fine in EUR.",
+    CCPA: "CCPA (California). Cite real sections like Section 1798.100. Fine in USD."
+  };
+  return `You are a privacy law compliance expert analyzing under ${laws[jurisdiction] || laws.DPDP}
 
-Analyze the following privacy policy and return ONLY a valid JSON object with this exact structure:
+Analyze this privacy policy. Return ONLY a JSON object, nothing else, no markdown, no backticks:
 
-{
-  "risk_score": "LOW" | "MEDIUM" | "HIGH" | "CRITICAL",
-  "risk_summary": "one sentence explaining the overall risk",
-  "what_they_can_do": [
-    "plain English description of what this company is actually allowed to do with your data (3-5 points)"
-  ],
-  "violations": [
-    {
-      "clause": "exact DPDP Act section violated e.g. Section 7(b)",
-      "issue": "what the policy says or doesn't say",
-      "severity": "LOW" | "MEDIUM" | "HIGH",
-      "fix": "exactly what needs to be changed"
-    }
-  ],
-  "fine_exposure": "estimated fine range under DPDP Act in INR",
-  "compliant_areas": ["things the policy does right (1-3 points)"]
+{"risk_score":"HIGH","risk_summary":"brief summary","jurisdiction":"${jurisdiction}","what_they_can_do":["item1","item2","item3"],"violations":[{"clause":"Section X","issue":"description","severity":"HIGH","fix":"what to do","rewritten_clause":"rewritten text"}],"fine_exposure":"amount","compliant_areas":["item1"],"checklist":[{"item":"requirement","status":"pass","note":"explanation"}]}
+
+Use risk_score: LOW, MEDIUM, HIGH, or CRITICAL only.
+Use severity: LOW, MEDIUM, or HIGH only.
+Use status: pass, fail, or partial only.
+Include 3-5 checklist items.
+RETURN ONLY THE JSON OBJECT.`;
 }
-
-Rules:
-- Only cite real DPDP Act 2023 sections. Do not hallucinate sections.
-- If a section does not clearly violate DPDP, do not list it as a violation.
-- risk_score CRITICAL = multiple serious violations with high fine exposure
-- risk_score HIGH = 1-2 serious violations
-- risk_score MEDIUM = minor violations or vague language
-- risk_score LOW = mostly compliant with minor gaps
-- Return ONLY the JSON. No preamble, no explanation, no markdown backticks.`;
 
 async function extractTextFromURL(url) {
   const { data } = await axios.get(url, {
@@ -47,27 +35,26 @@ async function extractTextFromURL(url) {
   $("script, style, nav, footer, header").remove();
   const text = $("body").text().replace(/\s+/g, " ").trim();
   if (text.length < 200) throw new Error("Could not extract enough text from URL");
-  return text.slice(0, 12000);
+  return text.slice(0, 8000);
 }
 
 async function extractTextFromPDF(buffer) {
   const data = await pdf(buffer);
   if (!data.text || data.text.length < 200)
     throw new Error("Could not extract text from PDF");
-  return data.text.slice(0, 12000);
+  return data.text.slice(0, 8000);
 }
 
-async function analyzeWithGroq(policyText) {
+async function analyzeWithGroq(policyText, jurisdiction = "DPDP") {
   const response = await axios.post(
     "https://api.groq.com/openai/v1/chat/completions",
     {
       model: "llama-3.1-8b-instant",
       max_tokens: 2000,
+      temperature: 0.1,
       messages: [
-        {
-          role: "user",
-          content: `${DPDP_PROMPT}\n\nPRIVACY POLICY TEXT:\n${policyText}`,
-        },
+        { role: "system", content: "You are a JSON-only response bot. You never output anything except valid JSON objects." },
+        { role: "user", content: `${getPrompt(jurisdiction)}\n\nPOLICY TEXT:\n${policyText}` }
       ],
     },
     {
@@ -84,16 +71,16 @@ async function analyzeWithGroq(policyText) {
   } catch {
     const match = raw.match(/\{[\s\S]*\}/);
     if (match) return JSON.parse(match[0]);
-    throw new Error("Groq returned invalid JSON");
+    throw new Error("Invalid JSON: " + raw.slice(0, 200));
   }
 }
 
 router.post("/analyze-url", async (req, res) => {
   try {
-    const { url } = req.body;
+    const { url, jurisdiction } = req.body;
     if (!url) return res.status(400).json({ error: "URL is required" });
     const text = await extractTextFromURL(url);
-    const result = await analyzeWithGroq(text);
+    const result = await analyzeWithGroq(text, jurisdiction);
     res.json({ success: true, result });
   } catch (err) {
     res.status(500).json({ error: err.message });
@@ -103,8 +90,9 @@ router.post("/analyze-url", async (req, res) => {
 router.post("/analyze-pdf", upload.single("file"), async (req, res) => {
   try {
     if (!req.file) return res.status(400).json({ error: "PDF file is required" });
+    const jurisdiction = req.body.jurisdiction || "DPDP";
     const text = await extractTextFromPDF(req.file.buffer);
-    const result = await analyzeWithGroq(text);
+    const result = await analyzeWithGroq(text, jurisdiction);
     res.json({ success: true, result });
   } catch (err) {
     res.status(500).json({ error: err.message });

@@ -1,10 +1,17 @@
 import React, { useState, useRef } from "react";
 import axios from "axios";
 
+const JURISDICTIONS = [
+  { value: "DPDP", label: "🇮🇳 DPDP Act 2023", desc: "India" },
+  { value: "GDPR", label: "🇪🇺 GDPR", desc: "Europe" },
+  { value: "CCPA", label: "🇺🇸 CCPA", desc: "California" },
+];
+
 export default function InputSection({ onResult, onLoading, onError }) {
   const [mode, setMode] = useState("url");
   const [url, setUrl] = useState("");
   const [file, setFile] = useState(null);
+  const [jurisdiction, setJurisdiction] = useState("DPDP");
   const fileRef = useRef();
 
   const analyze = async () => {
@@ -14,11 +21,12 @@ export default function InputSection({ onResult, onLoading, onError }) {
       let res;
       if (mode === "url") {
         if (!url.trim()) throw new Error("Please enter a URL");
-        res = await axios.post("/api/analyze-url", { url: url.trim() });
+        res = await axios.post("/api/analyze-url", { url: url.trim(), jurisdiction });
       } else {
         if (!file) throw new Error("Please select a PDF file");
         const form = new FormData();
         form.append("file", file);
+        form.append("jurisdiction", jurisdiction);
         res = await axios.post("/api/analyze-pdf", form);
       }
       onResult(res.data.result);
@@ -42,6 +50,36 @@ export default function InputSection({ onResult, onLoading, onError }) {
 
   return (
     <div style={{ background: "#0f0f0f", border: "1px solid #1a1a1a", borderRadius: 16, padding: 24 }}>
+
+      {/* Jurisdiction selector */}
+      <div style={{ marginBottom: 20 }}>
+        <div style={{ color: "#555", fontSize: 11, fontWeight: 600, letterSpacing: "0.08em", marginBottom: 10 }}>SELECT JURISDICTION</div>
+        <div style={{ display: "flex", gap: 8 }}>
+          {JURISDICTIONS.map((j) => (
+            <button
+              key={j.value}
+              onClick={() => setJurisdiction(j.value)}
+              style={{
+                flex: 1,
+                padding: "10px 8px",
+                borderRadius: 10,
+                border: jurisdiction === j.value ? "1px solid #3b82f6" : "1px solid #1e1e1e",
+                background: jurisdiction === j.value ? "#0a1628" : "#080808",
+                color: jurisdiction === j.value ? "#3b82f6" : "#555",
+                cursor: "pointer",
+                fontSize: 13,
+                fontWeight: 500,
+                textAlign: "center",
+              }}
+            >
+              <div>{j.label}</div>
+              <div style={{ fontSize: 11, opacity: 0.7, marginTop: 2 }}>{j.desc}</div>
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {/* URL / PDF tabs */}
       <div style={{ display: "flex", gap: 4, marginBottom: 20, background: "#080808", borderRadius: 10, padding: 4, width: "fit-content" }}>
         <button style={tabStyle(mode === "url")} onClick={() => setMode("url")}>Paste URL</button>
         <button style={tabStyle(mode === "pdf")} onClick={() => setMode("pdf")}>Upload PDF</button>
